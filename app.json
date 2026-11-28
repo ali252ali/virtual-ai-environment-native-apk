@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Virtual AI Environment",
+    "slug": "virtual-ai-environment-native",
+    "version": "1.0.0",
+    "android": {
+      "package": "com.virtualai.local"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a1ad3f4e-2e61-46cb-a1ae-8746d210a675"
+      }
+    }
+  }
+}

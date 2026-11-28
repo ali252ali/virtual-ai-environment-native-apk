@@ -1,0 +1,9 @@
+{
+  "name":"virtual-ai-environment-native",
+  "version":"1.2.0",
+  "private":true,
+  "description":"Native Android local AI agent with GGUF, web tools and file workspace",
+  "scripts":{"copy-web":"node scripts/copy-web.js","android:sync":"npm run copy-web && npx cap sync android"},
+  "dependencies":{"@capacitor/android":"^6.2.0","@capacitor/core":"^6.2.0"},
+  "devDependencies":{"@capacitor/cli":"^6.2.0"}
+}

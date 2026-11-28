@@ -1,0 +1,1 @@
+const fs=require('fs');const p='android/variables.gradle';if(fs.existsSync(p)){let s=fs.readFileSync(p,'utf8');s=s.replace(/minSdkVersion\s*=\s*\d+/,'minSdkVersion = 26');fs.writeFileSync(p,s);console.log('minSdkVersion set to 26 for Android Keystore and java.nio.file APIs');}else{console.warn('variables.gradle not found; verify minSdkVersion is at least 26');}

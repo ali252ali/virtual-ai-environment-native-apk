@@ -1,0 +1,1 @@
+const fs=require('fs'),path=require('path');const src=path.resolve('static'),dst=path.resolve('www');fs.rmSync(dst,{recursive:true,force:true});fs.mkdirSync(dst,{recursive:true});fs.cpSync(src,dst,{recursive:true});console.log('Web UI copied');
