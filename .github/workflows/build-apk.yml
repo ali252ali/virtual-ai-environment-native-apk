@@ -13,8 +13,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.31.6'
+          accept-android-sdk-licenses: true
       - name: Install Android build tools
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.31.6"
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.31.6"
       - name: Install web dependencies and create Android shell
         run: npm install && npm run copy-web && npx cap add android && npx cap sync android
       - name: Set Android minimum version
