@@ -32,9 +32,9 @@ jobs:
             -DGGML_LLAMAFILE=OFF -DLLAMA_OPENSSL=OFF -DBUILD_SHARED_LIBS=OFF \
             -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
           cmake --build /tmp/llama-build --target llama-server --config Release --parallel 2
-          mkdir -p android/app/src/main/assets/llama
-          cp /tmp/llama-build/bin/llama-server android/app/src/main/assets/llama/llama-server
-          chmod 755 android/app/src/main/assets/llama/llama-server
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp /tmp/llama-build/bin/llama-server android/app/src/main/jniLibs/arm64-v8a/libllama-server.so
+          chmod 755 android/app/src/main/jniLibs/arm64-v8a/libllama-server.so
       - name: Register native plugin
         run: node scripts/integrate-local-llama.js
       - name: Build APK

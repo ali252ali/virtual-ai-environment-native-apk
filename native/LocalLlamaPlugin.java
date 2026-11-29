@@ -46,9 +46,10 @@ public class LocalLlamaPlugin extends Plugin {
         }catch(Exception e){target.delete();call.reject("تعذر تحميل النموذج: "+e.getMessage(),e);}
     }
     private synchronized void startServer() throws Exception {
-        stopServerInternal();File bin=new File(getContext().getFilesDir(),"llama-server");
-        if(!bin.exists()){try(InputStream in=getContext().getAssets().open("llama/llama-server");FileOutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}}
-        bin.setExecutable(true,true);File log=new File(getContext().getFilesDir(),"llama-server.log");
+        stopServerInternal();
+        File bin=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");
+        if(!bin.exists()||!bin.canExecute())throw new IOException("محرك Native غير موجود أو غير قابل للتنفيذ");
+        File log=new File(getContext().getFilesDir(),"llama-server.log");
         serverProcess=new ProcessBuilder(bin.getAbsolutePath(),"-m",modelFile.getAbsolutePath(),"--host","127.0.0.1","--port","8080","-c","2048","--cors-origin","*").redirectErrorStream(true).redirectOutput(log).start();
     }
     @PluginMethod public void stop(PluginCall call){stopServerInternal();JSObject d=new JSObject();d.put("stopped",true);call.resolve(d);}
