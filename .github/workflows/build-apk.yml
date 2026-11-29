@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,3 +46,12 @@ jobs:
         with:
           name: virtual-ai-environment-native-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish public APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="apk-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk#Virtual-AI-Environment.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Virtual AI Environment APK ${GITHUB_RUN_NUMBER}" \
+            --notes "Native Android APK built from commit ${GITHUB_SHA}."
