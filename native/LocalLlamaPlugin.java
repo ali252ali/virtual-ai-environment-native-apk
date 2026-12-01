@@ -44,19 +44,23 @@ public class LocalLlamaPlugin extends Plugin {
             if(in==null)throw new IOException("تعذر قراءة الملف");byte[] b=new byte[1024*1024];int n;while((n=in.read(b))>0)out.write(b,0,n);
             if(target.length()<1024*1024)throw new IOException("حجم النموذج صغير جداً");
             try(FileInputStream check=new FileInputStream(target)){byte[] m=new byte[4];if(check.read(m)!=4||m[0]!='G'||m[1]!='G'||m[2]!='U'||m[3]!='F')throw new IOException("الملف ليس GGUF");}
-            modelFile=target;startServer();JSObject d=new JSObject();d.put("model",target.getName());d.put("endpoint","http://127.0.0.1:8080/v1");call.resolve(d);
+            modelFile=target;startServer();waitForServer();JSObject d=new JSObject();d.put("model",target.getName());d.put("endpoint","http://127.0.0.1:8080/v1");call.resolve(d);
         }catch(Exception e){target.delete();call.reject("تعذر تحميل النموذج: "+e.getMessage(),e);}
     }
     private synchronized void startServer() throws Exception {
         stopServerInternal();
-        File bin=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");
-        if(!bin.exists()||!bin.canExecute())throw new IOException("محرك Native غير موجود أو غير قابل للتنفيذ");
-        Intent service=new Intent(getContext(),LocalLlamaService.class).putExtra("model",modelFile.getAbsolutePath());
-        if(android.os.Build.VERSION.SDK_INT>=26)getContext().startForegroundService(service);else getContext().startService(service);
+        File source=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");
+        if(!source.exists())throw new IOException("محرك Native غير موجود داخل APK");
+        File bin=new File(getContext().getFilesDir(),"llama-server");
+        try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}
+        if(!bin.setExecutable(true,true)||!bin.canExecute())throw new IOException("محرك Native غير قابل للتنفيذ");
+        File log=new File(getContext().getFilesDir(),"llama-server.log");
+        serverProcess=new ProcessBuilder(bin.getAbsolutePath(),"-m",modelFile.getAbsolutePath(),"--host","127.0.0.1","--port","8080","-c","2048","--cors-origin","*").redirectErrorStream(true).redirectOutput(log).start();
     }
+    private void waitForServer() throws Exception {long end=System.currentTimeMillis()+30000;Exception last=null;while(System.currentTimeMillis()<end){try{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:8080/health").openConnection();c.setConnectTimeout(500);c.setReadTimeout(500);int code=c.getResponseCode();c.disconnect();if(code>=200&&code<500)return;}catch(Exception e){last=e;}Thread.sleep(250);}stopServerInternal();throw new IOException("لم يبدأ محرك Native خلال 30 ثانية"+(last==null?"":" — "+last.getMessage()));}
     @PluginMethod public void stop(PluginCall call){stopServerInternal();JSObject d=new JSObject();d.put("stopped",true);call.resolve(d);}
-    private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}getContext().stopService(new Intent(getContext(),LocalLlamaService.class));}
-    @Override public void handleOnDestroy(){super.handleOnDestroy();}
+    private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}}
+    @Override public void handleOnDestroy(){stopServerInternal();super.handleOnDestroy();}
 
     @PluginMethod public void dispatchExpoBuild(PluginCall call){
         String repo=call.getString("repo","").trim();String token=call.getString("token","").trim();
