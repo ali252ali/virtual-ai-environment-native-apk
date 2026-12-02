@@ -49,9 +49,8 @@ public class LocalLlamaPlugin extends Plugin {
     }
     private synchronized void startServer() throws Exception {
         stopServerInternal();
-        File bin=new File(getContext().getFilesDir(),"llama-server");
-        try(InputStream in=getContext().getAssets().open("llama-server");OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}catch(IOException assetError){File source=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");if(!source.exists())throw new IOException("محرك Native غير موجود داخل APK أو assets",assetError);try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}}
-        if(!bin.setExecutable(true,true)||!bin.canExecute())throw new IOException("محرك Native غير قابل للتنفيذ");
+        File bin=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");
+        if(!bin.exists()||!bin.canExecute())throw new IOException("محرك Native غير مستخرج أو غير قابل للتنفيذ: "+bin.getAbsolutePath());
         File log=new File(getContext().getFilesDir(),"llama-server.log");
         serverProcess=new ProcessBuilder(bin.getAbsolutePath(),"-m",modelFile.getAbsolutePath(),"--host","127.0.0.1","--port","8080","-c","2048","--cors-origin","*").redirectErrorStream(true).redirectOutput(log).start();
     }
