@@ -39,13 +39,16 @@ public class LocalLlamaPlugin extends Plugin {
     @ActivityCallback private void modelChosen(PluginCall call, ActivityResult result) {
         if(call==null)return;
         if(result.getResultCode()!=Activity.RESULT_OK||result.getData()==null||result.getData().getData()==null){call.reject("لم يتم اختيار ملف");return;}
-        Uri uri=result.getData().getData(); File target=new File(getContext().getFilesDir(),"selected-model.gguf");
-        try(InputStream in=getContext().getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(target)){
-            if(in==null)throw new IOException("تعذر قراءة الملف");byte[] b=new byte[1024*1024];int n;while((n=in.read(b))>0)out.write(b,0,n);
-            if(target.length()<1024*1024)throw new IOException("حجم النموذج صغير جداً");
-            try(FileInputStream check=new FileInputStream(target)){byte[] m=new byte[4];if(check.read(m)!=4||m[0]!='G'||m[1]!='G'||m[2]!='U'||m[3]!='F')throw new IOException("الملف ليس GGUF");}
-            modelFile=target;startServer();waitForServer();JSObject d=new JSObject();d.put("model",target.getName());d.put("endpoint","http://127.0.0.1:8080/v1");call.resolve(d);
-        }catch(Exception e){target.delete();call.reject("تعذر تحميل النموذج: "+e.getMessage(),e);}
+        Uri uri=result.getData().getData();
+        new Thread(()->{
+            File target=new File(getContext().getFilesDir(),"selected-model.gguf");
+            try(InputStream in=getContext().getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(target)){
+                if(in==null)throw new IOException("تعذر قراءة الملف");byte[] b=new byte[1024*1024];int n;while((n=in.read(b))>0)out.write(b,0,n);
+                if(target.length()<1024*1024)throw new IOException("حجم النموذج صغير جداً");
+                try(FileInputStream check=new FileInputStream(target)){byte[] m=new byte[4];if(check.read(m)!=4||m[0]!='G'||m[1]!='G'||m[2]!='U'||m[3]!='F')throw new IOException("الملف ليس GGUF");}
+                modelFile=target;startServer();waitForServer();JSObject d=new JSObject();d.put("model",target.getName());d.put("endpoint","http://127.0.0.1:8080/v1");getBridge().executeOnMainThread(()->call.resolve(d));
+            }catch(Exception e){stopServerInternal();String msg="تعذر تشغيل النموذج: "+e.getMessage();getBridge().executeOnMainThread(()->call.reject(msg,e));}
+        },"local-llama-start").start();
     }
     private synchronized void startServer() throws Exception {
         stopServerInternal();
