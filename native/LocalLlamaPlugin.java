@@ -49,15 +49,13 @@ public class LocalLlamaPlugin extends Plugin {
     }
     private synchronized void startServer() throws Exception {
         stopServerInternal();
-        File source=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");
-        if(!source.exists())throw new IOException("محرك Native غير موجود داخل APK");
         File bin=new File(getContext().getFilesDir(),"llama-server");
-        try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}
+        try(InputStream in=getContext().getAssets().open("llama-server");OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}catch(IOException assetError){File source=new File(getContext().getApplicationInfo().nativeLibraryDir,"libllama-server.so");if(!source.exists())throw new IOException("محرك Native غير موجود داخل APK أو assets",assetError);try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(bin)){byte[] b=new byte[65536];int n;while((n=in.read(b))>0)out.write(b,0,n);}}
         if(!bin.setExecutable(true,true)||!bin.canExecute())throw new IOException("محرك Native غير قابل للتنفيذ");
         File log=new File(getContext().getFilesDir(),"llama-server.log");
         serverProcess=new ProcessBuilder(bin.getAbsolutePath(),"-m",modelFile.getAbsolutePath(),"--host","127.0.0.1","--port","8080","-c","2048","--cors-origin","*").redirectErrorStream(true).redirectOutput(log).start();
     }
-    private void waitForServer() throws Exception {long end=System.currentTimeMillis()+30000;Exception last=null;while(System.currentTimeMillis()<end){try{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:8080/health").openConnection();c.setConnectTimeout(500);c.setReadTimeout(500);int code=c.getResponseCode();c.disconnect();if(code>=200&&code<500)return;}catch(Exception e){last=e;}Thread.sleep(250);}stopServerInternal();throw new IOException("لم يبدأ محرك Native خلال 30 ثانية"+(last==null?"":" — "+last.getMessage()));}
+    private void waitForServer() throws Exception {long end=System.currentTimeMillis()+120000;Exception last=null;while(System.currentTimeMillis()<end){try{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:8080/health").openConnection();c.setConnectTimeout(700);c.setReadTimeout(700);int code=c.getResponseCode();c.disconnect();if(code==200)return;}catch(Exception e){last=e;}Thread.sleep(500);}stopServerInternal();throw new IOException("لم يصبح محرك Native جاهزاً خلال 120 ثانية"+(last==null?"":" — "+last.getMessage()));}
     @PluginMethod public void stop(PluginCall call){stopServerInternal();JSObject d=new JSObject();d.put("stopped",true);call.resolve(d);}
     private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}}
     @Override public void handleOnDestroy(){stopServerInternal();super.handleOnDestroy();}
