@@ -78,6 +78,41 @@ public class LocalLlamaPlugin extends Plugin {
             }catch(Exception e){call.reject("تعذر التقاط WebView الحالية فقط: "+e.getMessage(),e);}
         });
     }
+    private AgentBrowser agentBrowser(){android.app.Activity a=getActivity();return AgentBrowser.get(a==null?getContext():a);}
+    private void browserResult(PluginCall call,String json){
+        try{
+            org.json.JSONObject o=new org.json.JSONObject(json);
+            JSObject d=new JSObject();
+            java.util.Iterator<String> keys=o.keys();
+            while(keys.hasNext()){String k=keys.next();d.put(k,o.get(k));}
+            call.resolve(d);
+        }catch(Exception e){call.reject("أعاد المتصفح نتيجة غير صالحة: "+e.getMessage(),e);}
+    }
+    private AgentBrowser.Callback browserCallback(PluginCall call){return new AgentBrowser.Callback(){
+        @Override public void success(String json){getBridge().executeOnMainThread(()->browserResult(call,json));}
+        @Override public void failure(String message){getBridge().executeOnMainThread(()->call.reject(message==null?"فشل المتصفح الداخلي":message));}
+    };}
+    @PluginMethod public void agentBrowserNavigate(PluginCall call){
+        String url=call.getString("url","").trim();if(url.isEmpty()){call.reject("أدخل رابطاً للمتصفح الداخلي");return;}
+        getBridge().executeOnMainThread(()->agentBrowser().navigate(url,browserCallback(call)));
+    }
+    @PluginMethod public void agentBrowserRead(PluginCall call){getBridge().executeOnMainThread(()->agentBrowser().read(browserCallback(call)));}
+    @PluginMethod public void agentBrowserClick(PluginCall call){
+        String selector=call.getString("selector","").trim(),text=call.getString("text","").trim();
+        if(selector.isEmpty()&&text.isEmpty()){call.reject("حدد selector أو نص العنصر للنقر");return;}
+        getBridge().executeOnMainThread(()->agentBrowser().click(selector,text,browserCallback(call)));
+    }
+    @PluginMethod public void agentBrowserFill(PluginCall call){
+        String selector=call.getString("selector","").trim();if(selector.isEmpty()){call.reject("حدد selector لحقل الإدخال");return;}
+        getBridge().executeOnMainThread(()->agentBrowser().fill(selector,call.getString("value",""),browserCallback(call)));
+    }
+    @PluginMethod public void agentBrowserBack(PluginCall call){getBridge().executeOnMainThread(()->agentBrowser().back(browserCallback(call)));}
+    @PluginMethod public void agentBrowserScreenshot(PluginCall call){getBridge().executeOnMainThread(()->agentBrowser().screenshot(browserCallback(call)));}
+    @PluginMethod public void agentBrowserRequestUser(PluginCall call){
+        String url=call.getString("url","").trim();if(url.isEmpty()){call.reject("أدخل رابطاً لطلب تدخل المستخدم");return;}
+        Activity a=getActivity();if(a==null){call.reject("لا يوجد نشاط Android لعرض المتصفح عند طلب المستخدم");return;}
+        getBridge().executeOnMainThread(()->agentBrowser().requestUser(a,url,browserCallback(call)));
+    }
     private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}}
     @Override public void handleOnDestroy(){stopServerInternal();super.handleOnDestroy();}
 
