@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.*;
 import java.util.regex.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -29,6 +31,7 @@ public class LocalLlamaPlugin extends Plugin {
     private Process serverProcess;
     private File modelFile;
     private PluginCall pendingExport;
+    private File pendingZipExport;
     private static final String PREFS="va_native_settings";
     private static final String KEY_ALIAS="virtual_ai_api_key";
 
@@ -102,6 +105,22 @@ public class LocalLlamaPlugin extends Plugin {
     @PluginMethod public void readFile(PluginCall call){try{File f=safeFile(call.getString("name"));if(!f.exists())throw new IOException("الملف غير موجود");if(f.length()>2*1024*1024)throw new IOException("الملف أكبر من حد القراءة 2MB");String s=new String(java.nio.file.Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);JSObject d=new JSObject();d.put("name",f.getName());d.put("content",s);call.resolve(d);}catch(Exception e){call.reject(e.getMessage(),e);}}
     @PluginMethod public void writeFile(PluginCall call){try{File f=safeFile(call.getString("name"));String content=call.getString("content","");if(content.length()>1_000_000_000)throw new IOException("الملف أكبر من 1GB");if(f.exists()){File b=new File(f.getParentFile(),f.getName()+".backup");java.nio.file.Files.copy(f.toPath(),b.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);}try(FileOutputStream o=new FileOutputStream(f)){o.write(content.getBytes(StandardCharsets.UTF_8));}JSObject d=new JSObject();d.put("saved",true);d.put("name",f.getName());call.resolve(d);}catch(Exception e){call.reject("تعذر حفظ الملف: "+e.getMessage(),e);}}
     @PluginMethod public void exportFile(PluginCall call){String name=call.getString("name","created-file.txt");pendingExport=call;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(call,i,"fileExported");}
+    private void addWorkspaceToZip(File root,File dir,ZipOutputStream zip)throws IOException{
+        File[] files=dir.listFiles();if(files==null)return;
+        Arrays.sort(files,Comparator.comparing(File::getName));
+        for(File f:files){if(f.isHidden()||f.getName().endsWith(".backup"))continue;if(f.isDirectory()){addWorkspaceToZip(root,f,zip);continue;}
+            String name=root.toPath().relativize(f.toPath()).toString().replace(File.separatorChar,'/');
+            zip.putNextEntry(new ZipEntry(name));try(FileInputStream in=new FileInputStream(f)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)zip.write(b,0,n);}zip.closeEntry();
+        }
+    }
+    private File createWorkspaceZip()throws IOException{
+        File out=new File(getContext().getFilesDir(),"workspace-export.zip");
+        try(FileOutputStream stream=new FileOutputStream(out);ZipOutputStream zip=new ZipOutputStream(stream)){addWorkspaceToZip(workspace(),workspace(),zip);}
+        return out;
+    }
+    @PluginMethod public void saveZip(PluginCall call){new Thread(()->{try{File zip=createWorkspaceZip();JSObject d=new JSObject();d.put("saved",true);d.put("name",zip.getName());d.put("path",zip.getAbsolutePath());d.put("size",zip.length());getBridge().executeOnMainThread(()->call.resolve(d));}catch(Exception e){getBridge().executeOnMainThread(()->call.reject("تعذر إنشاء ZIP لمساحة العمل: "+e.getMessage(),e));}}).start();}
+    @PluginMethod public void exportZip(PluginCall call){new Thread(()->{try{File zip=createWorkspaceZip();pendingZipExport=zip;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/zip");i.putExtra(Intent.EXTRA_TITLE,call.getString("name","workspace.zip"));getBridge().executeOnMainThread(()->startActivityForResult(call,i,"zipExported"));}catch(Exception e){getBridge().executeOnMainThread(()->call.reject("تعذر إنشاء ZIP لمساحة العمل: "+e.getMessage(),e));}}).start();}
+    @ActivityCallback private void zipExported(PluginCall call,ActivityResult result){if(call==null)return;if(result.getResultCode()!=Activity.RESULT_OK||result.getData()==null||result.getData().getData()==null){call.reject("تم إلغاء تصدير ZIP");return;}try{if(pendingZipExport==null||!pendingZipExport.exists())throw new IOException("ملف ZIP غير موجود");Uri u=result.getData().getData();try(InputStream in=new FileInputStream(pendingZipExport);OutputStream out=getContext().getContentResolver().openOutputStream(u)){if(out==null)throw new IOException("تعذر فتح ملف التصدير");byte[] b=new byte[8192];int n;while((n=in.read(b))>0)out.write(b,0,n);}JSObject d=new JSObject();d.put("exported",true);d.put("name",pendingZipExport.getName());d.put("size",pendingZipExport.length());call.resolve(d);}catch(Exception e){call.reject("تعذر تصدير ZIP: "+e.getMessage(),e);}finally{pendingZipExport=null;}}
     @ActivityCallback private void fileExported(PluginCall call,ActivityResult result){if(call==null)return;if(result.getResultCode()!=Activity.RESULT_OK||result.getData()==null){call.reject("تم إلغاء التصدير");return;}try{String content=call.getString("content","");Uri u=result.getData().getData();try(OutputStream out=getContext().getContentResolver().openOutputStream(u)){if(out==null)throw new IOException("تعذر فتح الملف");out.write(content.getBytes(StandardCharsets.UTF_8));}JSObject d=new JSObject();d.put("exported",true);call.resolve(d);}catch(Exception e){call.reject(e.getMessage(),e);}}
 
     @PluginMethod public void chooseFile(PluginCall call){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(call,i,"fileChosen");}
