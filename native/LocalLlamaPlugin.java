@@ -1,6 +1,9 @@
 package com.virtualai.local;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.webkit.WebView;
 import android.database.Cursor;
 import android.content.Intent;
 import android.net.Uri;
@@ -62,6 +65,19 @@ public class LocalLlamaPlugin extends Plugin {
     }
     private void waitForServer() throws Exception {long end=System.currentTimeMillis()+120000;Exception last=null;while(System.currentTimeMillis()<end){try{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:8080/health").openConnection();c.setConnectTimeout(700);c.setReadTimeout(700);int code=c.getResponseCode();c.disconnect();if(code==200)return;}catch(Exception e){last=e;}Thread.sleep(500);}stopServerInternal();throw new IOException("لم يصبح محرك Native جاهزاً خلال 120 ثانية"+(last==null?"":" — "+last.getMessage()));}
     @PluginMethod public void stop(PluginCall call){stopServerInternal();JSObject d=new JSObject();d.put("stopped",true);call.resolve(d);}
+    @PluginMethod public void captureScreen(PluginCall call){
+        getBridge().executeOnMainThread(() -> {
+            try {
+                WebView webView=getBridge().getWebView();
+                if(webView==null||webView.getWidth()<=0||webView.getHeight()<=0)throw new IOException("WebView الحالية غير جاهزة أو بلا أبعاد");
+                Bitmap bitmap=Bitmap.createBitmap(webView.getWidth(),webView.getHeight(),Bitmap.Config.ARGB_8888);
+                Canvas canvas=new Canvas(bitmap); webView.draw(canvas);
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("تعذر ضغط لقطة WebView إلى PNG");
+                bitmap.recycle(); JSObject d=new JSObject(); d.put("mime","image/png"); d.put("base64",Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP)); d.put("scope","current WebView only"); call.resolve(d);
+            }catch(Exception e){call.reject("تعذر التقاط WebView الحالية فقط: "+e.getMessage(),e);}
+        });
+    }
     private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}}
     @Override public void handleOnDestroy(){stopServerInternal();super.handleOnDestroy();}
 
