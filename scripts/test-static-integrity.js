@@ -9,4 +9,7 @@ assert.match(guide,/\[؟\?\]\$\/.test\(t\).*return'chat'/,'explicit question suf
 assert.match(guide,/\^\(هل\|شنو\|ما\|ماذا/,'Arabic question prefixes must route to chat');
 assert.ok(!guide.includes('function capabilityReport'),'capability registry must not be exposed directly');
 assert.ok(!guide.includes('const runtimeFacts=JSON.stringify(capabilityReport())'),'chat must not inject capability registry');
+assert.ok(!guide.includes('أفهم أن عندك طلباً'),'canned clarification text must not be present');
+assert.ok(!guide.includes("tr.textContent='Trace:"),'visible tool trace must not be present');
+assert.match(guide,/va_remove_canned_assistant_text_v1/,'old canned assistant messages must be removed once');
 console.log('PASS static integrity checks (source-level only; APK was not executed).');
