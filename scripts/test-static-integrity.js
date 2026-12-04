@@ -1,0 +1,12 @@
+const fs=require('fs'),path=require('path'),assert=require('assert');
+const root=path.resolve(__dirname,'..');
+const native=fs.readFileSync(path.join(root,'native/LocalLlamaPlugin.java'),'utf8');
+for(const method of ['startAgentCommand','waitAgentTask','stopAgentTask'])assert.match(native,new RegExp('\\b'+method+'\\s*\\('),`missing native method ${method}`);
+const guide=fs.readFileSync(path.join(root,'static/app.js'),'utf8');
+assert.match(guide,/write_file/,'GUIDE/runTool missing write_file');assert.match(guide,/list_files/,'GUIDE/runTool missing list_files');assert.match(guide,/read_file/,'GUIDE/runTool missing read_file');
+assert.match(guide,/function intentGate/,'intentGate missing');
+assert.match(guide,/\[؟\?\]\$\/.test\(t\).*return'chat'/,'explicit question suffix must route to chat');
+assert.match(guide,/\^\(هل\|شنو\|ما\|ماذا/,'Arabic question prefixes must route to chat');
+assert.ok(!guide.includes('function capabilityReport'),'capability registry must not be exposed directly');
+assert.ok(!guide.includes('const runtimeFacts=JSON.stringify(capabilityReport())'),'chat must not inject capability registry');
+console.log('PASS static integrity checks (source-level only; APK was not executed).');

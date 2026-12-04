@@ -24,6 +24,7 @@ import java.util.*;
 import java.util.regex.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -37,6 +38,21 @@ public class LocalLlamaPlugin extends Plugin {
     private File pendingZipExport;
     private static final String PREFS="va_native_settings";
     private static final String KEY_ALIAS="virtual_ai_api_key";
+    private static final long SHELL_TASK_TTL_MS=10*60*1000L;
+    private final ConcurrentHashMap<String,ShellJob> shellJobs=new ConcurrentHashMap<>();
+    private static final class ShellJob {
+        final String taskId;
+        final Process process;
+        final StringBuilder output=new StringBuilder();
+        volatile Integer exitCode=null;
+        volatile boolean done=false;
+        final long startedAt=System.currentTimeMillis();
+        ShellJob(String taskId,Process process){this.taskId=taskId;this.process=process;}
+        synchronized String snapshot(){return output.toString();}
+        synchronized void append(String text){output.append(text);if(output.length()>1024*1024)output.delete(0,output.length()-1024*1024);}
+    }
+    private void cleanupShellJobs(){long cutoff=System.currentTimeMillis()-SHELL_TASK_TTL_MS;for(Map.Entry<String,ShellJob> e:shellJobs.entrySet()){ShellJob j=e.getValue();if(j.done&&j.startedAt<cutoff)shellJobs.remove(e.getKey(),j);}}
+
 
     @PluginMethod public void chooseAndStart(PluginCall call) {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/octet-stream");
@@ -113,8 +129,27 @@ public class LocalLlamaPlugin extends Plugin {
         Activity a=getActivity();if(a==null){call.reject("لا يوجد نشاط Android لعرض المتصفح عند طلب المستخدم");return;}
         getBridge().executeOnMainThread(()->agentBrowser().requestUser(a,url,browserCallback(call)));
     }
+    /** Compatibility methods retained for the original APK's agent API names. */
+    @PluginMethod public void startAgentBrowserNavigation(PluginCall call){agentBrowserNavigate(call);}
+    @PluginMethod public void runAgentBrowserScript(PluginCall call){
+        String script=call.getString("script",call.getString("javascript",""));
+        getBridge().executeOnMainThread(()->agentBrowser().runScript(script,browserCallback(call)));
+    }
+    @PluginMethod public void browserHandler(PluginCall call){
+        String action=call.getString("action",call.getString("op","")).trim().toLowerCase(Locale.ROOT);
+        switch(action){
+            case "navigate": case "open": startAgentBrowserNavigation(call); break;
+            case "read": case "extract": agentBrowserRead(call); break;
+            case "click": agentBrowserClick(call); break;
+            case "fill": agentBrowserFill(call); break;
+            case "back": agentBrowserBack(call); break;
+            case "screenshot": case "capture": agentBrowserScreenshot(call); break;
+            case "script": case "javascript": runAgentBrowserScript(call); break;
+            default: call.reject("عملية متصفح غير معروفة: "+action);
+        }
+    }
     private synchronized void stopServerInternal(){if(serverProcess!=null){serverProcess.destroy();serverProcess=null;}}
-    @Override public void handleOnDestroy(){stopServerInternal();super.handleOnDestroy();}
+    @Override public void handleOnDestroy(){for(ShellJob job:shellJobs.values()){if(!job.done)job.process.destroy();}shellJobs.clear();stopServerInternal();super.handleOnDestroy();}
 
     @PluginMethod public void dispatchExpoBuild(PluginCall call){
         String repo=call.getString("repo","").trim();String token=call.getString("token","").trim();
@@ -152,7 +187,12 @@ public class LocalLlamaPlugin extends Plugin {
     private File safeFile(String name)throws Exception{if(name==null||name.length()>220||name.startsWith("/")||name.contains("\\")||name.matches(".*(^|/)\\.\\.?(/|$).*"))throw new IOException("مسار ملف غير صالح");String[] parts=name.split("/");for(String part:parts)if(!part.matches("[A-Za-z0-9_. -]{1,100}")||part.equals(".")||part.equals(".."))throw new IOException("اسم مجلد أو ملف غير صالح");File root=workspace().getCanonicalFile();File f=new File(root,name).getCanonicalFile();if(!f.toPath().startsWith(root.toPath()))throw new IOException("مسار غير مسموح");File parent=f.getParentFile();if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("تعذر إنشاء المجلد");return f;}
     private void collectFiles(File root,File dir,org.json.JSONArray arr){File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(f.isHidden())continue;if(f.isDirectory()){collectFiles(root,f,arr);continue;}org.json.JSONObject o=new org.json.JSONObject();try{o.put("name",root.toPath().relativize(f.toPath()).toString().replace(File.separatorChar,'/'));o.put("size",f.length());arr.put(o);}catch(Exception ignored){}}}
     @PluginMethod public void listFiles(PluginCall call){JSObject d=new JSObject();org.json.JSONArray a=new org.json.JSONArray();File root=workspace();collectFiles(root,root,a);d.put("files",a);call.resolve(d);}
-    @PluginMethod public void executeShell(PluginCall call){String command=call.getString("command","").trim();if(command.isEmpty()){call.reject("اكتب أمراً");return;}if(command.length()>4000){call.reject("الأمر طويل جداً");return;}if(command.matches("(?is).*\\b(rm\\s+-rf|mkfs|dd\\s+if=|shutdown|reboot|su\\b|chmod\\s+777|/system/|package\\s+install).*")){call.reject("هذا الأمر محظور داخل البيئة");return;}new Thread(()->{try{Process p=new ProcessBuilder("/system/bin/sh","-c",command).directory(workspace()).redirectErrorStream(true).start();ByteArrayOutputStream out=new ByteArrayOutputStream();InputStream in=p.getInputStream();byte[] b=new byte[8192];long until=System.currentTimeMillis()+120000;int n;while((n=in.read(b))>0){out.write(b,0,n);if(out.size()>1024*1024)break;if(System.currentTimeMillis()>until){p.destroyForcibly();throw new IOException("انتهت مهلة الأمر 120 ثانية");}}int code=p.waitFor();JSObject d=new JSObject();d.put("exitCode",code);d.put("ok",code==0);d.put("output",out.toString("UTF-8"));getBridge().executeOnMainThread(()->call.resolve(d));}catch(Exception e){getBridge().executeOnMainThread(()->call.reject("فشل تشغيل الأمر: "+e.getMessage()));}}).start();}
+    private boolean blockedShellCommand(String command){return command.matches("(?is).*\\b(rm\\s+-rf|mkfs|dd\\s+if=|shutdown|reboot|su\\b|chmod\\s+777|/system/|package\\s+install).* ".trim());}
+    private void rejectInvalidShell(PluginCall call,String command){if(command.isEmpty())throw new IllegalArgumentException("اكتب أمراً");if(command.length()>4000)throw new IllegalArgumentException("الأمر طويل جداً");if(blockedShellCommand(command))throw new IllegalArgumentException("هذا الأمر محظور داخل البيئة");}
+    @PluginMethod public void executeShell(PluginCall call){String command=call.getString("command","").trim();try{rejectInvalidShell(call,command);}catch(Exception e){call.reject(e.getMessage());return;}new Thread(()->{try{Process p=new ProcessBuilder("/system/bin/sh","-c",command).directory(workspace()).redirectErrorStream(true).start();ByteArrayOutputStream out=new ByteArrayOutputStream();InputStream in=p.getInputStream();byte[] b=new byte[8192];long until=System.currentTimeMillis()+120000;int n;while((n=in.read(b))>0){out.write(b,0,n);if(out.size()>1024*1024)break;if(System.currentTimeMillis()>until){p.destroyForcibly();throw new IOException("انتهت مهلة الأمر 120 ثانية");}}int code=p.waitFor();JSObject d=new JSObject();d.put("exitCode",code);d.put("ok",code==0);d.put("output",out.toString("UTF-8"));getBridge().executeOnMainThread(()->call.resolve(d));}catch(Exception e){getBridge().executeOnMainThread(()->call.reject("فشل تشغيل الأمر: "+e.getMessage()));}}).start();}
+    @PluginMethod public void startAgentCommand(PluginCall call){String command=call.getString("command","").trim();try{rejectInvalidShell(call,command);}catch(Exception e){call.reject(e.getMessage());return;}cleanupShellJobs();String taskId=UUID.randomUUID().toString();try{Process p=new ProcessBuilder("/system/bin/sh","-c",command).directory(workspace()).redirectErrorStream(true).start();ShellJob job=new ShellJob(taskId,p);shellJobs.put(taskId,job);Thread worker=new Thread(()->{try(InputStream in=p.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)job.append(new String(b,0,n,StandardCharsets.UTF_8));job.exitCode=p.waitFor();}catch(Exception e){job.append("\n[agent task error] "+e.getMessage());try{job.exitCode=p.waitFor();}catch(Exception ignored){job.exitCode=-1;}}finally{job.done=true;cleanupShellJobs();}},"agent-shell-"+taskId);worker.setDaemon(true);worker.start();JSObject d=new JSObject();d.put("taskId",taskId);d.put("started",true);call.resolve(d);}catch(Exception e){call.reject("فشل بدء المهمة: "+e.getMessage(),e);}}
+    @PluginMethod public void waitAgentTask(PluginCall call){String taskId=call.getString("taskId","").trim();if(taskId.isEmpty()){call.reject("taskId مطلوب");return;}ShellJob job=shellJobs.get(taskId);if(job==null){call.reject("المهمة غير موجودة أو انتهت مدة الاحتفاظ بها");return;}int seconds=Math.max(0,Math.min(60,call.getInt("seconds",20)));long until=System.currentTimeMillis()+seconds*1000L;while(!job.done&&!Thread.currentThread().isInterrupted()&&System.currentTimeMillis()<until){try{Thread.sleep(100);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}}cleanupShellJobs();JSObject d=new JSObject();d.put("taskId",taskId);d.put("done",job.done);d.put("exitCode",job.exitCode==null?org.json.JSONObject.NULL:job.exitCode);d.put("output",job.snapshot());call.resolve(d);}
+    @PluginMethod public void stopAgentTask(PluginCall call){String taskId=call.getString("taskId","").trim();if(taskId.isEmpty()){call.reject("taskId مطلوب");return;}ShellJob job=shellJobs.get(taskId);if(job==null){call.reject("المهمة غير موجودة أو انتهت مدة الاحتفاظ بها");return;}if(!job.done){job.process.destroy();try{if(!job.process.waitFor(2,java.util.concurrent.TimeUnit.SECONDS))job.process.destroyForcibly();}catch(InterruptedException e){Thread.currentThread().interrupt();job.process.destroyForcibly();}}job.done=true;if(job.exitCode==null)job.exitCode=-1;cleanupShellJobs();JSObject d=new JSObject();d.put("stopped",true);d.put("taskId",taskId);call.resolve(d);}
     @PluginMethod public void readFile(PluginCall call){try{File f=safeFile(call.getString("name"));if(!f.exists())throw new IOException("الملف غير موجود");if(f.length()>2*1024*1024)throw new IOException("الملف أكبر من حد القراءة 2MB");String s=new String(java.nio.file.Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);JSObject d=new JSObject();d.put("name",f.getName());d.put("content",s);call.resolve(d);}catch(Exception e){call.reject(e.getMessage(),e);}}
     @PluginMethod public void writeFile(PluginCall call){try{File f=safeFile(call.getString("name"));String content=call.getString("content","");if(content.length()>1_000_000_000)throw new IOException("الملف أكبر من 1GB");if(f.exists()){File b=new File(f.getParentFile(),f.getName()+".backup");java.nio.file.Files.copy(f.toPath(),b.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);}try(FileOutputStream o=new FileOutputStream(f)){o.write(content.getBytes(StandardCharsets.UTF_8));}JSObject d=new JSObject();d.put("saved",true);d.put("name",f.getName());call.resolve(d);}catch(Exception e){call.reject("تعذر حفظ الملف: "+e.getMessage(),e);}}
     @PluginMethod public void exportFile(PluginCall call){String name=call.getString("name","created-file.txt");pendingExport=call;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(call,i,"fileExported");}

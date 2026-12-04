@@ -105,6 +105,12 @@ public final class AgentBrowser {
     public void screenshot(Callback cb) { MAIN.post(() -> { try { Bitmap b=Bitmap.createBitmap(Math.max(1,webView.getWidth()),Math.max(1,webView.getHeight()),Bitmap.Config.ARGB_8888); webView.draw(new Canvas(b)); ByteArrayOutputStream o=new ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.PNG,100,o); b.recycle(); cb.success("{\"mime\":\"image/png\",\"base64\":\""+Base64.encodeToString(o.toByteArray(),Base64.NO_WRAP)+"\"}"); } catch(Exception e) { cb.failure("تعذر التقاط المتصفح الداخلي: "+e.getMessage()); } }); }
     public void requestUser(Activity activity, String raw, Callback cb) { try { String url=validateUrl(raw); Intent i=new Intent(activity,AgentBrowserActivity.class); i.putExtra(AgentBrowserActivity.EXTRA_URL,url); i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP); activity.startActivity(i); cb.success("{\"opened\":true,\"url\":"+q(url)+"}"); } catch(Exception e) { cb.failure(e.getMessage()); } }
 
+    public void runScript(String script, Callback cb) {
+        if (script == null || script.trim().isEmpty()) { cb.failure("نص JavaScript فارغ"); return; }
+        if (script.length() > 100000) { cb.failure("نص JavaScript أطول من الحد المسموح"); return; }
+        evaluate("(function(){try{return JSON.stringify({ok:true,result:(function(){" + script + "})()});}catch(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});}})()", cb);
+    }
+
     private void evaluate(String js, Callback cb) { MAIN.post(() -> webView.evaluateJavascript(js, value -> { if (value == null || "null".equals(value)) cb.failure("لم تُرجع WebView نتيجة فعلية"); else cb.success(unquote(value)); })); }
     private void scheduleIdle() { if (idleRunnable != null) MAIN.removeCallbacks(idleRunnable); idleRunnable=() -> { Callback c=pageCallback; pageCallback=null; if(c!=null)c.success(stateJson()); }; MAIN.postDelayed(idleRunnable,250); }
     private String stateJson(){return "{\"ok\":true,\"url\":"+q(lastUrl)+",\"loadedAt\":"+lastLoadAt+"}";}
